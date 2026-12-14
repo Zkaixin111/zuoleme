@@ -12,6 +12,30 @@
 /** 提醒档位 */
 export type ReminderKind = '7d' | '3d' | '1d' | '3h' | '1h' | 'due';
 
+/**
+ * 记录形式。
+ *
+ * 不是分类标签，而是决定「这条记录是什么、表单长什么样、完成意味着什么」：
+ * - `todo`：普通待办，默认截止时间 + 六档提醒；
+ * - `memo`：随手记，默认无期限、不排闹钟，完成叫「归档」；
+ * - `countdown`：倒数日，必须有日期，默认只到点提醒且没有「完成」；
+ * - `habit`：习惯打卡，必须有周期，完成 = 打卡并推进到下一次。
+ *
+ * 该字段是**纯增量字段**：老数据没有时一律按 `todo` 处理，存储版本不动。
+ */
+export type TodoKind = 'todo' | 'memo' | 'countdown' | 'habit';
+
+/** 记录形式的中文展示名（新建页形式选择器用） */
+export const TODO_KIND_LABELS: Readonly<Record<TodoKind, string>> = {
+  todo: '待办',
+  memo: '备忘',
+  countdown: '倒数日',
+  habit: '习惯打卡',
+};
+
+/** 全部形式，顺序即新建页展示顺序 */
+export const TODO_KINDS: readonly TodoKind[] = ['todo', 'memo', 'countdown', 'habit'];
+
 /** 提醒计划项（纯逻辑输出） */
 export interface ReminderPlanItem {
   kind: ReminderKind;
@@ -31,6 +55,8 @@ export type RepeatRule =
   | { kind: 'weekly'; weekdays: number[] }
   /** 1..31；当月没有该日时取当月最后一天 */
   | { kind: 'monthly'; dayOfMonth: number }
+  /** 按本地日历每年同一天推进（2 月 29 日会落到当年 2 月 28 日） */
+  | { kind: 'yearly' }
   /** 固定间隔；最小 15 分钟、最大 30 天（在写入处校验） */
   | { kind: 'interval'; intervalMs: number };
 
@@ -40,6 +66,13 @@ export const NO_REPEAT: RepeatRule = { kind: 'none' };
 /** 待办实体（本地 APK 版本的唯一数据模型） */
 export interface Todo {
   id: string;
+  /**
+   * 记录形式；老数据缺失时按 `todo` 处理。
+   *
+   * 可选而不是必填，是为了不改动历史测试数据与磁盘上的旧对象形状
+   * （见 `src/lib/api.ts::normalizeTodo` 的默认值补齐）。
+   */
+  kind?: TodoKind;
   /** 做什么，必填，<= 100 字 */
   title: string;
   /** 具体内容，可空字符串，<= 2000 字 */
@@ -140,6 +173,8 @@ export interface PushSubscriptionJson {
 /** POST /api/todos 请求体 */
 export interface CreateTodoBody {
   title: string;
+  /** 省略 = 普通待办 */
+  kind?: TodoKind;
   content?: string;
   /** null / 省略 = 不设截止时间 */
   deadline?: number | null;
@@ -151,6 +186,8 @@ export interface CreateTodoBody {
 /** PATCH /api/todos/:id 请求体 */
 export interface UpdateTodoBody {
   title?: string;
+  /** 省略 = 不改形式 */
+  kind?: TodoKind;
   content?: string;
   /** 传 null = 清除截止时间（同时会强制把 repeat 归零） */
   deadline?: number | null;

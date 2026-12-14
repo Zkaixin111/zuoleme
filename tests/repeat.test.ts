@@ -41,7 +41,7 @@ describe('nextOccurrence：none 与非法输入', () => {
   });
 
   it('未知规则 → null', () => {
-    expect(nextOccurrence(0, { kind: 'yearly' } as unknown as RepeatRule, 0)).toBeNull();
+    expect(nextOccurrence(0, { kind: 'unknown' } as unknown as RepeatRule, 0)).toBeNull();
   });
 });
 
@@ -285,6 +285,7 @@ describe('cycleLengthMs', () => {
     expect(cycleLengthMs(DAILY)).toBe(DAY_MS);
     expect(cycleLengthMs({ kind: 'weekly', weekdays: [1] })).toBe(7 * DAY_MS);
     expect(cycleLengthMs({ kind: 'monthly', dayOfMonth: 1 })).toBe(30 * DAY_MS);
+    expect(cycleLengthMs({ kind: 'yearly' })).toBe(365 * DAY_MS);
     expect(cycleLengthMs({ kind: 'interval', intervalMs: 6 * HOUR_MS })).toBe(6 * HOUR_MS);
   });
 
@@ -301,9 +302,49 @@ describe('repeatLabel', () => {
     expect(repeatLabel({ kind: 'weekly', weekdays: [0, 1, 2, 3, 4, 5, 6] })).toBe('每天');
     expect(repeatLabel({ kind: 'weekly', weekdays: [] })).toBe('不重复');
     expect(repeatLabel({ kind: 'monthly', dayOfMonth: 15 })).toBe('每月 15 日');
+    expect(repeatLabel({ kind: 'yearly' })).toBe('每年');
     expect(repeatLabel({ kind: 'interval', intervalMs: 2 * HOUR_MS })).toBe('每 2 小时');
     expect(repeatLabel({ kind: 'interval', intervalMs: 3 * DAY_MS })).toBe('每 3 天');
     expect(repeatLabel({ kind: 'interval', intervalMs: 90 * MINUTE_MS })).toBe('每 90 分钟');
+  });
+});
+
+describe('nextOccurrence：yearly', () => {
+  const YEARLY: RepeatRule = { kind: 'yearly' };
+
+  it('按本地日历推进一年，保持月日与时刻', () => {
+    const from = at(2026, 6, 15, 9).getTime();
+    const next = new Date(nextOccurrence(from, YEARLY, from) as number);
+
+    expect(next.getFullYear()).toBe(2027);
+    expect(next.getMonth()).toBe(6);
+    expect(next.getDate()).toBe(15);
+    expect(next.getHours()).toBe(9);
+  });
+
+  it('下界跨过多个年份时，返回第一个严格晚于下界的时刻', () => {
+    const from = at(2024, 0, 10, 9).getTime();
+    const after = at(2026, 5, 1).getTime();
+    const next = new Date(nextOccurrence(from, YEARLY, after) as number);
+
+    expect(next.getFullYear()).toBe(2027);
+    expect(next.getMonth()).toBe(0);
+    expect(next.getDate()).toBe(10);
+  });
+
+  it('2 月 29 日遇到平年落到 2 月 28 日，而不是溢出到 3 月 1 日', () => {
+    const from = at(2024, 1, 29, 9).getTime();
+    const next = new Date(nextOccurrence(from, YEARLY, from) as number);
+
+    expect(next.getFullYear()).toBe(2025);
+    expect(next.getMonth()).toBe(1);
+    expect(next.getDate()).toBe(28);
+  });
+
+  it('校验与规整：yearly 是合法规则，未知 kind 才退回不重复', () => {
+    expect(isValidRepeatRule(YEARLY)).toBe(true);
+    expect(normalizeRepeatRule(YEARLY)).toEqual(YEARLY);
+    expect(normalizeRepeatRule({ kind: 'unknown' })).toEqual(NONE);
   });
 });
 

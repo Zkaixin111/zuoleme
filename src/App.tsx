@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatDeadline } from '../shared/format';
-import type { RepeatRule, Todo } from '../shared/types';
+import type { RepeatRule, Todo, TodoKind } from '../shared/types';
 import { ConfirmDialog, type ConfirmTone } from './components/ConfirmDialog';
 import { HistoryView } from './components/HistoryView';
 import { HomeView } from './components/HomeView';
@@ -26,6 +26,7 @@ import { useNow } from './lib/useNow';
 
 /** 新建/编辑提交的数据 */
 interface EditorInput {
+  kind: TodoKind;
   title: string;
   content: string;
   /** null = 用户选择「不设时间」 */
@@ -296,6 +297,7 @@ export default function App(): JSX.Element {
   const handleUpdate = useCallback(
     async (id: string, input: EditorInput): Promise<void> => {
       await api.updateTodo(id, {
+        kind: input.kind,
         title: input.title,
         content: input.content,
         deadline: input.deadline,
@@ -319,12 +321,17 @@ export default function App(): JSX.Element {
       try {
         const updated = await api.updateTodo(todo.id, { done: !todo.done });
         await load();
+        const kind = todo.kind ?? 'todo';
         if (!todo.done && updated.done === false && updated.repeat.kind !== 'none' && updated.deadline !== null) {
-          setNotice(`已完成这一次，下次 ${formatDeadline(updated.deadline, Date.now())}`);
+          setNotice(
+            kind === 'habit'
+              ? `已打卡，下次 ${formatDeadline(updated.deadline, Date.now())}`
+              : `已完成这一次，下次 ${formatDeadline(updated.deadline, Date.now())}`,
+          );
         } else if (!todo.done && updated.done === false) {
-          setNotice('已完成这一次');
+          setNotice(kind === 'habit' ? '已打卡' : '已完成这一次');
         } else if (updated.done) {
-          setNotice('已标记完成');
+          setNotice(kind === 'memo' ? '已归档' : '已标记完成');
         } else {
           setNotice(null);
         }
@@ -346,19 +353,32 @@ export default function App(): JSX.Element {
    */
   const handleEditorDone = useCallback(
     async (todo: Todo): Promise<void> => {
+      const kind = todo.kind ?? 'todo';
       const repeating = todo.repeat.kind !== 'none';
       const ok = await askConfirm(
-        repeating
+        kind === 'memo'
           ? {
-              title: '完成这一次，并推进到下一次？',
-              description: '下次时间会按重复规则算出来。',
-              confirmLabel: '完成',
-            }
-          : {
-              title: '标记为已完成？',
+              title: '归档这条备忘？',
               description: '它会移到「历史任务」里，随时可以恢复。',
-              confirmLabel: '完成',
-            },
+              confirmLabel: '归档',
+            }
+          : kind === 'habit'
+            ? {
+                title: '打卡并推进到下一次？',
+                description: '这次打卡会计入历史，下次时间按周期自动算出来。',
+                confirmLabel: '打卡',
+              }
+            : repeating
+              ? {
+                  title: '完成这一次，并推进到下一次？',
+                  description: '下次时间会按重复规则算出来。',
+                  confirmLabel: '完成',
+                }
+              : {
+                  title: '标记为已完成？',
+                  description: '它会移到「历史任务」里，随时可以恢复。',
+                  confirmLabel: '完成',
+                },
       );
       if (!ok) {
         return;
@@ -479,7 +499,9 @@ export default function App(): JSX.Element {
 
   /** 最近一件**有截止时间**的未完成的事（无期限的没有倒计时可显示） */
   const pinned = useMemo<PinnedTodo | null>(() => {
-    const candidate = todos.find((todo) => !todo.done && todo.deadline !== null);
+    const candidate = todos.find(
+      (todo) => !todo.done && todo.deadline !== null && todo.kind !== 'memo' && todo.kind !== 'countdown',
+    );
     return candidate === undefined ? null : { ...candidate, deadline: candidate.deadline as number };
   }, [todos]);
   const pinnedReminderCount = useMemo<number>(
@@ -488,7 +510,7 @@ export default function App(): JSX.Element {
   );
   /** 未完成且没有截止时间的待办数量（常驻卡空状态提示用） */
   const undatedCount = useMemo<number>(
-    () => todos.filter((todo) => !todo.done && todo.deadline === null).length,
+    () => todos.filter((todo) => !todo.done && todo.deadline === null && todo.kind !== 'memo').length,
     [todos],
   );
   /** 已完成总数（「历史任务 · N」入口） */

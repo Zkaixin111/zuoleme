@@ -303,9 +303,11 @@ describe('TodoEditor：三块接进折叠组件、状态留在顶层', () => {
   });
 
   it('提交读的是 state（不是 DOM / 控件），所以收起不影响保存', () => {
-    expect(EDITOR).toContain('deadline: draft.deadline,');
-    expect(EDITOR).toContain('advanceReminder: hasDeadline ? advanceReminder : true,');
-    expect(EDITOR).toContain('repeat: hasDeadline ? repeat : { kind: \'none\' },');
+    expect(EDITOR).toContain('deadline: kind === \'memo\' ? null : draft.deadline,');
+    expect(EDITOR).toContain(
+      'advanceReminder: kind === \'memo\' ? true : kind === \'todo\' && hasDeadline ? advanceReminder : false,',
+    );
+    expect(EDITOR).toContain('repeat: kind === \'memo\' || !hasDeadline ? { kind: \'none\' } : repeat,');
     // 组件里不出现任何从 DOM 读值的手法
     expect(EDITOR).not.toContain('querySelector');
     expect(EDITOR).not.toContain('getElementById');

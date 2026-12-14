@@ -13,7 +13,15 @@ import type { Todo } from '../../shared/types';
  */
 
 /** 分组键 */
-export type TodoGroupKey = 'overdue' | 'today' | 'tomorrow' | 'week' | 'later' | 'undated';
+export type TodoGroupKey =
+  | 'overdue'
+  | 'today'
+  | 'tomorrow'
+  | 'week'
+  | 'later'
+  | 'days'
+  | 'notes'
+  | 'undated';
 
 /** 一个分组 */
 export interface TodoGroup {
@@ -29,6 +37,8 @@ const GROUP_META: ReadonlyArray<{ key: TodoGroupKey; label: string }> = [
   { key: 'tomorrow', label: '明天' },
   { key: 'week', label: '本周' },
   { key: 'later', label: '以后' },
+  { key: 'days', label: '日子' },
+  { key: 'notes', label: '随手记' },
   { key: 'undated', label: '无期限' },
 ];
 
@@ -87,10 +97,21 @@ export function groupTodos(todos: readonly Todo[], now: number): TodoGroup[] {
     ['tomorrow', []],
     ['week', []],
     ['later', []],
+    ['days', []],
+    ['notes', []],
     ['undated', []],
   ]);
 
   for (const todo of todos) {
+    // 形式比时间更根本：备忘与倒数日不跟普通待办混在一起
+    if (todo.kind === 'memo') {
+      buckets.get('notes')?.push(todo);
+      continue;
+    }
+    if (todo.kind === 'countdown') {
+      buckets.get('days')?.push(todo);
+      continue;
+    }
     if (todo.done) {
       buckets.get('later')?.push(todo);
       continue;

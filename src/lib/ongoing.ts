@@ -32,9 +32,10 @@ export interface OngoingItem {
  * 曾经的规则是「重复任务不算」（理由是怕挤掉一次性任务、倒计时一直在滚），
  * 那条规则已经按用户要求删掉了；如果将来又要改，请先确认是不是真的改产品口径。
  *
- * 两条筛选：
+ * 三条筛选：
  * 1. **已完成的不算**：否则常驻卡会一直挂着昨天做完的事；
- * 2. **没有截止时间的不算**：常驻卡的正文与计时器都以截止时间为锚点，没有时间就没有内容可写。
+ * 2. **备忘与倒数日不算**：备忘没有倒计时，倒数日是日子而不是「下一件要做的事」；
+ * 3. **没有截止时间的不算**：常驻卡的正文与计时器都以截止时间为锚点，没有时间就没有内容可写。
  * 剩下的按 `deadline` 升序取第一条，同一时刻用 `createdAt`、再不行用 `id` 兜底，
  * 保证结果**稳定**（否则同一批数据每次算出来的「下一件」可能在抖）。
  *
@@ -50,6 +51,10 @@ export function pickOngoingItem(todos: readonly Todo[]): OngoingItem | null {
 
   for (const todo of todos) {
     if (todo.done) {
+      continue;
+    }
+    // 随手记没有倒计时；倒数日是「日子」不是「下一件要做的事」，都不该占常驻卡
+    if (todo.kind === 'memo' || todo.kind === 'countdown') {
       continue;
     }
     if (todo.deadline === null) {

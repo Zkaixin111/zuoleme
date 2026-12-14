@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toDateTimeLocalValue } from '../../shared/format';
-import type { RepeatRule, Todo } from '../../shared/types';
-import { NO_REPEAT } from '../../shared/types';
+import type { RepeatRule, Todo, TodoKind } from '../../shared/types';
+import { NO_REPEAT, TODO_KINDS, TODO_KIND_LABELS } from '../../shared/types';
 import { resolveDeadlineDraft } from '../lib/deadline-draft';
 import {
   defaultExpanded,
@@ -23,6 +23,7 @@ export interface TodoEditorProps {
   todo: Todo | null;
   onCancel: () => void;
   onSubmit: (input: {
+    kind: TodoKind;
     title: string;
     content: string;
     deadline: number | null;
@@ -61,6 +62,60 @@ function tomorrowAt9(): number {
   return date.getTime();
 }
 
+/** 倒数日默认日期：30 天后 00:00（比「1 小时后」更像一个日子） */
+function defaultCountdownDate(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + 30);
+  date.setHours(0, 0, 0, 0);
+  return toDateTimeLocalValue(date.getTime());
+}
+
+/** 切换形式时需要同步重置的表单片段 */
+interface KindDefaults {
+  hasDeadline: boolean;
+  deadlineInput: string;
+  repeat: RepeatRule;
+  advanceReminder: boolean;
+}
+
+/**
+ * 按目标形式给出一组合理默认值。
+ *
+ * 关键不是「多一个下拉框」，而是让表单真的变成另一种东西：
+ * 备忘没有时间、倒数日默认按年且只到点、习惯打卡默认每天且只到点。
+ *
+ * @param kind 目标形式
+ * @param deadlineInput 当前截止时间文本（尽量保留用户已经选过的日期）
+ * @param repeat 当前重复规则（尽量保留用户已经选过的周期）
+ */
+function defaultsForKind(kind: TodoKind, deadlineInput: string, repeat: RepeatRule): KindDefaults {
+  switch (kind) {
+    case 'memo':
+      return { hasDeadline: false, deadlineInput, repeat: NO_REPEAT, advanceReminder: true };
+    case 'countdown':
+      return {
+        hasDeadline: true,
+        deadlineInput: defaultCountdownDate(),
+        repeat: { kind: 'yearly' },
+        advanceReminder: false,
+      };
+    case 'habit':
+      return {
+        hasDeadline: true,
+        deadlineInput,
+        repeat: repeat.kind === 'weekly' ? repeat : { kind: 'daily' },
+        advanceReminder: false,
+      };
+    default:
+      return {
+        hasDeadline: true,
+        deadlineInput,
+        repeat: repeat.kind === 'yearly' ? NO_REPEAT : repeat,
+        advanceReminder: true,
+      };
+  }
+}
+
 /**
  * 新建 / 编辑待办（全屏页）。
  *
@@ -85,6 +140,7 @@ export function TodoEditor({
   onDelete,
   onDirtyChange,
 }: TodoEditorProps): JSX.Element {
+  const [kind, setKind] = useState<TodoKind>(todo?.kind ?? 'todo');
   const [title, setTitle] = useState<string>(todo?.title ?? '');
   const [content, setContent] = useState<string>(todo?.content ?? '');
   const [hasDeadline, setHasDeadline] = useState<boolean>(todo === null || todo.deadline !== null);
@@ -125,13 +181,42 @@ export function TodoEditor({
     setExpanded((previous) => ({ ...previous, [key]: !previous[key] }));
   }, []);
 
+  /**
+   * 切换记录形式：不是只改一个标签，而是把时间/重复/提前提醒一起切到该形式的合理默认。
+   * 用户已经选过的日期与周期尽量保留，避免来回切两次就全丢。
+   */
+  const handleKindChange = useCallback(
+    (next: TodoKind): void => {
+      if (next === kind) {
+        return;
+      }
+      const defaults = defaultsForKind(next, deadlineValue, repeat);
+      setKind(next);
+      setHasDeadline(defaults.hasDeadline);
+      setDeadlineValue(defaults.deadlineInput);
+      setRepeat(defaults.repeat);
+      setAdvanceReminder(defaults.advanceReminder);
+      setExpanded({ deadline: next !== 'memo', repeat: false, advance: false });
+      setError(null);
+    },
+    [kind, deadlineValue, repeat],
+  );
+
   // 切换到另一条待办编辑时同步表单
   //
   // 依赖刻意是 `todo?.id` 而不是 `todo` 对象本身：`App` 每次回到前台都会重新 `load()`
   // 生成一批新对象，对象身份变了但「还是同一条待办」。如果按对象身份重置，
   // 用户在一次切后台回来之后，正在编辑、还没保存的内容会被**静默清空**。
   useEffect(() => {
-    const nextInput = toDateTimeLocalValue(todo?.deadline ?? defaultDeadline());
+    const nextKind = todo?.kind ?? 'todo';
+    const originalDeadlineValue = todo !== null && todo.deadline !== null ? todo.deadline : null;
+    const nextInput =
+      originalDeadlineValue !== null
+        ? toDateTimeLocalValue(originalDeadlineValue)
+        : nextKind === 'countdown'
+          ? defaultCountdownDate()
+          : toDateTimeLocalValue(defaultDeadline());
+    setKind(nextKind);
     setTitle(todo?.title ?? '');
     setContent(todo?.content ?? '');
     setHasDeadline(todo === null || todo.deadline !== null);
@@ -152,6 +237,7 @@ export function TodoEditor({
   const dirty = useMemo<boolean>(() => {
     const baseRepeat = todo?.repeat ?? NO_REPEAT;
     return (
+      kind !== (todo?.kind ?? 'todo') ||
       title !== (todo?.title ?? '') ||
       content !== (todo?.content ?? '') ||
       hasDeadline !== (todo === null || todo.deadline !== null) ||
@@ -159,7 +245,7 @@ export function TodoEditor({
       advanceReminder !== (todo?.advanceReminder ?? true) ||
       JSON.stringify(repeat) !== JSON.stringify(baseRepeat)
     );
-  }, [title, content, hasDeadline, deadlineTouched, advanceReminder, repeat, todo]);
+  }, [kind, title, content, hasDeadline, deadlineTouched, advanceReminder, repeat, todo]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -182,6 +268,20 @@ export function TodoEditor({
     if (content.trim().length > CONTENT_MAX_LENGTH) {
       setError(`内容不能超过 ${CONTENT_MAX_LENGTH} 字`);
       return;
+    }
+    if (kind === 'countdown' && !hasDeadline) {
+      setError('倒数日需要选择日期');
+      return;
+    }
+    if (kind === 'habit') {
+      if (!hasDeadline) {
+        setError('习惯打卡需要设置时间');
+        return;
+      }
+      if (repeat.kind === 'none') {
+        setError('习惯打卡需要选择周期');
+        return;
+      }
     }
 
     // 逾期待办只改标题时必须能保存：没动过时间就沿用原始时间戳，不做「晚于现在」校验
@@ -206,12 +306,13 @@ export function TodoEditor({
     setError(null);
     try {
       await onSubmit({
+        kind,
         title: trimmedTitle,
         content: content.trim(),
-        deadline: draft.deadline,
-        // 没有截止时间时这两个开关都没有意义，交给存储层归位
-        advanceReminder: hasDeadline ? advanceReminder : true,
-        repeat: hasDeadline ? repeat : { kind: 'none' },
+        deadline: kind === 'memo' ? null : draft.deadline,
+        // 倒数日与习惯打卡只在到点响一次；普通待办沿用原来的提前档位开关
+        advanceReminder: kind === 'memo' ? true : kind === 'todo' && hasDeadline ? advanceReminder : false,
+        repeat: kind === 'memo' || !hasDeadline ? { kind: 'none' } : repeat,
       });
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : '保存失败，请重试');
@@ -252,8 +353,30 @@ export function TodoEditor({
     <div className="pb-44">
       <div className="mb-5 flex items-center">
         <h1 className="text-[22px] font-semibold leading-none text-ink">
-          {todo ? '编辑' : '新建待办'}
+          {todo ? '编辑' : '新建'}{TODO_KIND_LABELS[kind]}
         </h1>
+      </div>
+
+      <div className="mb-4">
+        <span className="label">形式</span>
+        <div className="mt-1 grid grid-cols-4 gap-1.5">
+          {TODO_KINDS.map((option) => {
+            const active = option === kind;
+            return (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleKindChange(option)}
+                className={`h-10 rounded-control border text-[13px] ${
+                  active ? 'border-accent bg-accent-soft text-accent' : 'border-line-strong bg-surface text-soft'
+                }`}
+              >
+                {TODO_KIND_LABELS[option]}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <label className="block">
@@ -283,7 +406,12 @@ export function TodoEditor({
         </span>
       </label>
 
-      <div className="mt-5">
+      {kind === 'memo' ? (
+        <p className="card mt-5 px-3 py-3 text-[11px] leading-relaxed text-soft">
+          随手记不会产生任何提醒。保存后可在编辑页点「归档」收起来，随时恢复。
+        </p>
+      ) : (
+        <div className="mt-5">
         <CollapsibleSection
           title="截止时间"
           summary={summaries.deadline}
@@ -291,28 +419,30 @@ export function TodoEditor({
           onToggle={() => toggleSection('deadline')}
           sectionId="section-deadline"
         >
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              aria-pressed={hasDeadline}
-              onClick={() => setHasDeadline(true)}
-              className={`rounded-control border px-3 py-2 text-[13px] ${
-                hasDeadline ? 'border-accent bg-accent-soft text-accent' : 'border-line-strong bg-surface text-soft'
-              }`}
-            >
-              设置截止时间
-            </button>
-            <button
-              type="button"
-              aria-pressed={!hasDeadline}
-              onClick={() => setHasDeadline(false)}
-              className={`rounded-control border px-3 py-2 text-[13px] ${
-                !hasDeadline ? 'border-accent bg-accent-soft text-accent' : 'border-line-strong bg-surface text-soft'
-              }`}
-            >
-              不设时间
-            </button>
-          </div>
+          {kind === 'todo' ? (
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                aria-pressed={hasDeadline}
+                onClick={() => setHasDeadline(true)}
+                className={`rounded-control border px-3 py-2 text-[13px] ${
+                  hasDeadline ? 'border-accent bg-accent-soft text-accent' : 'border-line-strong bg-surface text-soft'
+                }`}
+              >
+                设置截止时间
+              </button>
+              <button
+                type="button"
+                aria-pressed={!hasDeadline}
+                onClick={() => setHasDeadline(false)}
+                className={`rounded-control border px-3 py-2 text-[13px] ${
+                  !hasDeadline ? 'border-accent bg-accent-soft text-accent' : 'border-line-strong bg-surface text-soft'
+                }`}
+              >
+                不设时间
+              </button>
+            </div>
+          ) : null}
 
           {hasDeadline ? (
             <>
@@ -322,6 +452,21 @@ export function TodoEditor({
                 value={deadlineValue}
                 onChange={(event) => changeDeadline(event.target.value)}
               />
+              {kind === 'countdown' ? (
+                <button
+                  type="button"
+                  aria-pressed={repeat.kind === 'yearly'}
+                  onClick={() => setRepeat(repeat.kind === 'yearly' ? NO_REPEAT : { kind: 'yearly' })}
+                  className={`mt-2 rounded-control border px-3 py-2 text-[13px] ${
+                    repeat.kind === 'yearly'
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-line-strong bg-surface text-soft'
+                  }`}
+                >
+                  {repeat.kind === 'yearly' ? '每年重复 · 已开启' : '每年重复'}
+                </button>
+              ) : null}
+              {kind !== 'countdown' ? (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -359,6 +504,7 @@ export function TodoEditor({
                   明天 9:00
                 </button>
               </div>
+              ) : null}
             </>
           ) : (
             <p className="mt-2 text-[11px] leading-relaxed text-faint">
@@ -367,6 +513,7 @@ export function TodoEditor({
           )}
         </CollapsibleSection>
 
+        {kind !== 'countdown' ? (
         <CollapsibleSection
           title="重复"
           summary={summaries.repeat}
@@ -380,7 +527,9 @@ export function TodoEditor({
             <p className="mt-1 text-[11px] leading-relaxed text-faint">重复需要截止时间。</p>
           )}
         </CollapsibleSection>
+        ) : null}
 
+        {kind === 'todo' ? (
         <CollapsibleSection
           title="提前提醒"
           summary={summaries.advance}
@@ -412,10 +561,18 @@ export function TodoEditor({
             </button>
           </div>
         </CollapsibleSection>
-      </div>
+        ) : null}
+        </div>
+      )}
 
       <p className="mt-4 text-[11px] leading-relaxed text-faint">
-        提醒只在相关时间内静音弹出，不会响铃；已过去的档位不补发。
+        {kind === 'memo'
+          ? '随手记只保存在本机，不联网、不提醒。'
+          : kind === 'countdown'
+            ? '倒数日只在当天静音提醒一次；开启「每年重复」后会按此日期逐年倒数。'
+            : kind === 'habit'
+              ? '习惯打卡只在到点提醒一次；完成即打卡并自动推进到下一次。'
+              : '提醒只在相关时间内静音弹出，不会响铃；已过去的档位不补发。'}
       </p>
 
       {error ? (
@@ -429,7 +586,11 @@ export function TodoEditor({
         <div className="mt-5 border-t border-line pt-3">
           <div className="flex gap-2">
             {todo.done ? (
-              <p className="flex h-11 flex-1 items-center justify-center text-[14px] text-faint">这件事已完成</p>
+              <p className="flex h-11 flex-1 items-center justify-center text-[14px] text-faint">
+                {kind === 'memo' ? '已归档' : '这件事已完成'}
+              </p>
+            ) : kind === 'countdown' ? (
+              <p className="flex h-11 flex-1 items-center justify-center text-[14px] text-faint">倒数日无需完成</p>
             ) : (
               <button
                 type="button"
@@ -437,7 +598,13 @@ export function TodoEditor({
                 disabled={busy || secondaryBusy}
                 onClick={() => (onDone ? void runSecondary(() => onDone(todo)) : undefined)}
               >
-                {todo.repeat.kind === 'none' ? '标记完成' : '完成这一次'}
+                {kind === 'memo'
+                  ? '归档'
+                  : kind === 'habit'
+                    ? '打卡'
+                    : todo.repeat.kind === 'none'
+                      ? '标记完成'
+                      : '完成这一次'}
               </button>
             )}
             <button

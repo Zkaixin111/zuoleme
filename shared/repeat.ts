@@ -134,6 +134,28 @@ export function nextOccurrence(from: number, rule: RepeatRule, afterMs: number):
       return null;
     }
 
+    case 'yearly': {
+      const cursor = new Date(from);
+      for (let step = 0; step < MAX_STEPS / 365; step += 1) {
+        const month = cursor.getMonth();
+        const day = cursor.getDate();
+        // 先把日设成 1，再换年：2 月 29 日直接 setFullYear 会溢出到 3 月 1 日
+        cursor.setDate(1);
+        cursor.setFullYear(cursor.getFullYear() + 1);
+        const lastDayOfMonth = new Date(cursor.getFullYear(), month + 1, 0).getDate();
+        cursor.setMonth(month);
+        cursor.setDate(Math.min(day, lastDayOfMonth));
+        const candidate = cursor.getTime();
+        if (!Number.isFinite(candidate)) {
+          return null;
+        }
+        if (candidate > afterMs) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
     case 'interval': {
       const intervalMs = Math.trunc(rule.intervalMs);
       if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
@@ -175,6 +197,8 @@ export function isValidRepeatRule(value: unknown): value is RepeatRule {
       const day = (rule as { dayOfMonth?: unknown }).dayOfMonth;
       return typeof day === 'number' && Number.isInteger(day) && day >= 1 && day <= 31;
     }
+    case 'yearly':
+      return true;
     case 'interval': {
       const interval = (rule as { intervalMs?: unknown }).intervalMs;
       return typeof interval === 'number' && Number.isFinite(interval) && interval > 0;
@@ -203,6 +227,8 @@ export function normalizeRepeatRule(value: unknown): RepeatRule {
     }
     case 'monthly':
       return { kind: 'monthly', dayOfMonth: Math.trunc(value.dayOfMonth) };
+    case 'yearly':
+      return { kind: 'yearly' };
     case 'interval':
       return { kind: 'interval', intervalMs: Math.trunc(value.intervalMs) };
     default:
@@ -251,6 +277,8 @@ export function repeatLabel(rule: RepeatRule): string {
     }
     case 'monthly':
       return `每月 ${rule.dayOfMonth} 日`;
+    case 'yearly':
+      return '每年';
     case 'interval':
       return `每 ${intervalLabel(rule.intervalMs)}`;
     default:
@@ -261,7 +289,7 @@ export function repeatLabel(rule: RepeatRule): string {
 /**
  * 周期长度（毫秒），用于「档位不能长过周期」的推导。
  *
- * `none` 视为无穷大；`monthly` 按 30 天估（月份长度不固定，估算是刻意的）。
+ * `none` 视为无穷大；`monthly` 按 30 天估、`yearly` 按 365 天估（日历长度不固定，估算是刻意的）。
  *
  * @param rule 重复规则
  */
@@ -275,6 +303,8 @@ export function cycleLengthMs(rule: RepeatRule): number {
       return 7 * DAY_MS;
     case 'monthly':
       return 30 * DAY_MS;
+    case 'yearly':
+      return 365 * DAY_MS;
     case 'interval':
       return rule.intervalMs > 0 ? rule.intervalMs : 0;
     default:

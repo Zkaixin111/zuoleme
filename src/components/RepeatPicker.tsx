@@ -9,12 +9,13 @@ export interface RepeatPickerProps {
   disabled?: boolean;
 }
 
-/** 分段控件的五个选项 */
+/** 分段控件的六个选项 */
 const MODES: ReadonlyArray<{ key: RepeatRule['kind']; label: string }> = [
   { key: 'none', label: '不重复' },
   { key: 'daily', label: '每天' },
   { key: 'weekly', label: '每周' },
   { key: 'monthly', label: '每月' },
+  { key: 'yearly', label: '每年' },
   { key: 'interval', label: '每隔' },
 ];
 
@@ -52,7 +53,7 @@ function splitInterval(intervalMs: number): { amount: number; unit: IntervalUnit
 /**
  * 重复规则选择器。
  *
- * 五段：不重复 / 每天 / 每周 / 每月 / 每隔。
+ * 六段：不重复 / 每天 / 每周 / 每月 / 每年 / 每隔。
  * 选「每周」露出 7 个周几；选「每月」露出 1–31；选「每隔」露出数字 + 单位。
  * 所有取值都在 15 分钟 ~ 30 天之间被夹紧，避免产生排不出来的规则。
  *
@@ -104,6 +105,10 @@ export function RepeatPicker({ value, onChange, disabled = false }: RepeatPicker
       }
       case 'monthly':
         onChange({ kind: 'monthly', dayOfMonth: lastMonthly.current ?? new Date().getDate() });
+        break;
+      case 'yearly':
+        // 锚点日期已经在表单里选好了，这里只记录「按年推进」这一个规则
+        onChange({ kind: 'yearly' });
         break;
       case 'interval':
         onChange({ kind: 'interval', intervalMs: lastInterval.current ?? UNIT_MS.day });

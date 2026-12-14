@@ -1,6 +1,7 @@
 import { formatDeadline, formatRemaining } from '../../shared/format';
 import { repeatLabel } from '../../shared/repeat';
 import type { Todo } from '../../shared/types';
+import { TODO_KIND_LABELS } from '../../shared/types';
 import { useLongPress } from '../lib/use-long-press';
 
 export interface TodoRowProps {
@@ -55,6 +56,10 @@ export function TodoRow({
   const overdue = !todo.done && hasDeadline && remaining <= 0;
 
   const metaParts: string[] = [hasDeadline ? formatDeadline(todo.deadline as number, now) : '无期限'];
+  const kind = todo.kind ?? 'todo';
+  if (kind !== 'todo') {
+    metaParts.push(kind === 'habit' ? '打卡' : TODO_KIND_LABELS[kind]);
+  }
   if (todo.repeat.kind !== 'none') {
     metaParts.push(repeatLabel(todo.repeat));
   }
@@ -82,33 +87,39 @@ export function TodoRow({
         selected ? 'bg-accent-soft' : ''
       }`}
     >
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => {
-          if (press.consumeClick()) {
-            return;
+      {kind === 'countdown' ? (
+        <span className="mt-0.5 h-6 w-6 shrink-0" aria-hidden="true" />
+      ) : (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            if (press.consumeClick()) {
+              return;
+            }
+            if (selectionMode) {
+              onToggleSelection(todo);
+              return;
+            }
+            onToggle(todo);
+          }}
+          aria-label={
+            selectionMode
+              ? `${selected ? '取消选择' : '选择'}：${todo.title}`
+              : kind === 'memo'
+                ? `${todo.done ? '取消归档' : '归档'}：${todo.title}`
+                : todo.done
+                  ? `取消完成：${todo.title}`
+                  : `完成：${todo.title}`
           }
-          if (selectionMode) {
-            onToggleSelection(todo);
-            return;
-          }
-          onToggle(todo);
-        }}
-        aria-label={
-          selectionMode
-            ? `${selected ? '取消选择' : '选择'}：${todo.title}`
-            : todo.done
-              ? `取消完成：${todo.title}`
-              : `完成：${todo.title}`
-        }
-        aria-pressed={selectionMode ? selected : todo.done}
-        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[13px] leading-none ${circleClass} ${
-          busy ? 'opacity-40' : ''
-        }`}
-      >
-        ✓
-      </button>
+          aria-pressed={selectionMode ? selected : todo.done}
+          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[13px] leading-none ${circleClass} ${
+            busy ? 'opacity-40' : ''
+          }`}
+        >
+          ✓
+        </button>
+      )}
 
       <button
         type="button"

@@ -6,7 +6,7 @@ import {
   normalizeRepeatRule,
   normalizeWeekdays,
 } from '../../shared/repeat';
-import type { CreateTodoBody, RepeatRule, Todo, UpdateTodoBody } from '../../shared/types';
+import { TODO_KINDS, type CreateTodoBody, type RepeatRule, type Todo, type TodoKind, type UpdateTodoBody } from '../../shared/types';
 
 /**
  * 本地待办存储（APK 版本）。
@@ -18,9 +18,9 @@ import type { CreateTodoBody, RepeatRule, Todo, UpdateTodoBody } from '../../sha
  * `content: ''` 与 `repeat: { kind: 'none' }` 后写入 v2，**v1 原样保留不删**。
  * 用户数据丢失是不可接受事故，留一份旧数据比省那点空间重要得多。
  *
- * **为什么加了 `deadline: number | null` 与 `advanceReminder` 却不升到 v3**：
- * 这两个字段都能宽容补默认值（`advanceReminder` 缺失 → `true`，
- * `deadline` 缺失/null → `null`），不需要任何迁移动作；
+ * **为什么加了 `deadline: number | null`、`advanceReminder` 与 `kind` 却不升到 v3**：
+ * 这三个字段都能宽容补默认值（`advanceReminder` 缺失 → `true`，
+ * `deadline` 缺失/null → `null`，`kind` 缺失 → `todo`），不需要任何迁移动作；
  * 而刚修完「升级后闹钟全丢」这个 P1，再来一次版本切换就是重蹈覆辙 ——
  * 版本号只在**必须改写已存在字段的语义**时才动。
  */
@@ -79,6 +79,60 @@ function readRaw(key: string): string | null {
     return window.localStorage.getItem(key);
   } catch {
     throw new StorageError('无法访问本机存储，请检查系统是否禁止了应用存储权限');
+  }
+}
+
+/**
+ * 把任意值规整成记录形式：非法值一律退回普通待办。
+ *
+ * @param value 磁盘值或用户输入
+ */
+function normalizeKind(value: unknown): TodoKind {
+  if (typeof value === 'string' && (TODO_KINDS as readonly string[]).includes(value)) {
+    return value as TodoKind;
+  }
+  return 'todo';
+}
+
+/**
+ * 按记录形式补齐不变量。
+ *
+ * 这些规则必须落在仓储层而不是只靠表单：表单会被绕过（通知点击、恢复、批量操作、旧数据），
+ * 而「备忘却排了闹钟」「倒数日被标记完成」这类状态一旦写进磁盘就很难排查。
+ *
+ * @param todo 合并后的待办
+ * @returns 补齐后的待办
+ * @throws StorageError 倒数日没有日期 / 习惯打卡没有周期
+ */
+function applyKindInvariants(todo: Todo): Todo {
+  switch (todo.kind) {
+    case 'memo':
+      // 随手记：没有锚点就没有提醒，重复也失去意义
+      return { ...todo, deadline: null, repeat: { kind: 'none' }, advanceReminder: true };
+    case 'countdown': {
+      if (todo.deadline === null) {
+        throw new StorageError('倒数日需要选择日期');
+      }
+      // 倒数日只在到点响一次；重复只允许「每年」或「不重复」
+      const repeat = todo.repeat.kind === 'yearly' ? todo.repeat : { kind: 'none' as const };
+      return { ...todo, repeat, advanceReminder: false };
+    }
+    case 'habit': {
+      if (todo.deadline === null) {
+        throw new StorageError('习惯打卡需要设置时间');
+      }
+      if (todo.repeat.kind === 'none') {
+        throw new StorageError('习惯打卡需要选择周期');
+      }
+      return { ...todo, advanceReminder: false };
+    }
+    default: {
+      // 普通待办沿用旧不变量：无截止时间 ⇒ 无重复、无提前档位
+      if (todo.deadline === null) {
+        return { ...todo, repeat: { kind: 'none' }, advanceReminder: true };
+      }
+      return todo;
+    }
   }
 }
 
@@ -145,6 +199,7 @@ function normalizeTodo(value: unknown): Todo | null {
 
   return {
     id: candidate.id,
+    kind: normalizeKind(candidate.kind),
     title: candidate.title,
     content: typeof candidate.content === 'string' ? candidate.content : '',
     deadline,
@@ -360,9 +415,11 @@ export const api = {
    * @param body 标题 / 内容 / 截止时间 / 提前提醒开关 / 重复规则
    */
   async createTodo(body: CreateTodoBody): Promise<Todo> {
+    const kind = normalizeKind(body.kind);
     const title = normalizeTitle(body.title);
     const content = normalizeContent(body.content ?? '');
-    const deadline = body.deadline ?? null;
+    // 备忘不用时间：即便调用方传了截止时间也要忽略，不能让它排进闹钟
+    const deadline = kind === 'memo' ? null : body.deadline ?? null;
 
     if (deadline !== null) {
       if (!Number.isFinite(deadline)) {
@@ -378,8 +435,9 @@ export const api = {
     const advanceReminder = deadline === null ? true : body.advanceReminder !== false;
 
     const now = Date.now();
-    const todo: Todo = {
+    const todo = applyKindInvariants({
       id: createId(),
+      kind,
       title,
       content,
       deadline,
@@ -389,7 +447,7 @@ export const api = {
       repeat,
       createdAt: now,
       updatedAt: now,
-    };
+    });
     writeTodos([...readTodos(), todo]);
     return todo;
   },
@@ -416,7 +474,10 @@ export const api = {
     }
 
     const current = todos[index];
-    const patch: Partial<Todo> = {};
+    const patch: Partial<Todo> = {
+      // 老数据没有 kind：每次更新顺手补齐，读盘时也有 normalizeTodo 兜底
+      kind: body.kind === undefined ? normalizeKind(current.kind) : normalizeKind(body.kind),
+    };
 
     if (body.title !== undefined) {
       patch.title = normalizeTitle(body.title);
@@ -436,21 +497,20 @@ export const api = {
     if (body.advanceReminder !== undefined) {
       patch.advanceReminder = body.advanceReminder === true;
     }
-    if (body.repeat !== undefined) {
+    // 备忘忽略调用方给的重复规则：它没有时间锚点，规则写进去只会误导后续读者
+    if (body.repeat !== undefined && patch.kind !== 'memo') {
       patch.repeat = validateRepeat(body.repeat);
     }
 
     const now = Date.now();
-    const merged: Todo = { ...current, ...patch };
+    // 按形式补齐不变量（含旧的「无截止时间 ⇒ 无重复/无提前档位」）
+    const merged = applyKindInvariants({ ...current, ...patch });
 
-    // 不变量：没有截止时间 ⇒ 没有重复、没有提前档位
-    if (merged.deadline === null) {
-      merged.repeat = { kind: 'none' };
-      merged.advanceReminder = true;
-    }
+    // 倒数日没有「完成」语义：即便外部误传 done:true 也不改状态
+    const requestedDone = body.done === true && merged.kind === 'countdown' ? undefined : body.done;
 
     let updated: Todo;
-    if (body.done === true) {
+    if (requestedDone === true) {
       const next =
         merged.deadline === null || merged.repeat.kind === 'none'
           ? null
@@ -462,7 +522,7 @@ export const api = {
         // 重复任务：推进到下一次，**不算完成**，所以 completedAt 保持 null
         updated = { ...merged, deadline: next, done: false, completedAt: null, updatedAt: now };
       }
-    } else if (body.done === false) {
+    } else if (requestedDone === false) {
       // 取消完成：清掉完成时刻，否则历史页里会留下一条已完成副本
       updated = { ...merged, done: false, completedAt: null, updatedAt: now };
     } else {

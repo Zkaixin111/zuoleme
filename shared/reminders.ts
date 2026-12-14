@@ -56,6 +56,7 @@ export function isReminderKind(value: string): value is ReminderKind {
  * - `daily`（1 天）→ 1 天档不短于周期被剔除 → 3h / 1h / due；
  * - `weekly`（7 天）→ 7 天档被剔除 → 3d / 1d / 3h / 1h / due；
  * - `monthly`（按 30 天估）→ 6 档全留；
+ * - `yearly`（按 365 天估）→ 6 档全留（倒数日在表单层强制关掉提前档位）；
  * - `interval(6h)` → 3h / 1h / due。
  *
  * @param repeat 重复规则
